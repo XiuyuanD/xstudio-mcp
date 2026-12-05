@@ -112,8 +112,9 @@ pip install -e .
 
 ```powershell
 pip install -e ".[dev]"
-python tests\test_offline.py      # 工程读写、拍号换算、叠音、往返一致性（不需要程序在跑）
+python tests\test_units.py        # 纯逻辑：拍号换算、音名解析、音符解析（不需要程序，CI 跑这个）
 python tests\test_protocol.py     # 起一个真的 MCP 进程，验证 15 个工具能握手、能调用
+python tests\test_offline.py      # 工程读写、往返一致性（需要本机装有 X Studio）
 python tests\test_e2e.py          # 端到端：成曲 → 打开 → 截图 → 导出（需要程序和登录）
 ```
 

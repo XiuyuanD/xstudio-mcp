@@ -88,15 +88,25 @@ def midi_name(key_index: int) -> str:
 
 
 def name_to_midi(name: str) -> int:
-    """'C4' / 'A#3' / 'c#5' -> MIDI number."""
+    """'C4' / 'A#3' / 'Bb3' / 'c#5' -> MIDI number.
+
+    Accepts either accidental spelling (``#``/``♯`` and ``b``/``♭``) and is
+    case-insensitive, because sheet-music text ends up in both styles.
+    """
     name = name.strip().replace("♯", "#").replace("♭", "b")
+    if not name:
+        raise ValueError("empty note name")
     letter = name[0].upper()
+    if letter not in "ABCDEFG":
+        raise ValueError(f"not a note name: {name!r}")
     rest = name[1:]
-    sharp = rest.startswith("#")
-    rest = rest.lstrip("#")
+    shift = 0
+    while rest and rest[0] in "#b":
+        shift += 1 if rest[0] == "#" else -1
+        rest = rest[1:]
     base = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}[letter]
     octave = int(rest) if rest else 4
-    return base + (1 if sharp else 0) + (octave + 1) * 12
+    return base + shift + (octave + 1) * 12
 
 
 def _load_bundle(path: str | None = None) -> list[bytes]:

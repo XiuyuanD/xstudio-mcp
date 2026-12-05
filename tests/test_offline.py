@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
 """Offline tests: project authoring without the app.
 
-These cover the deterministic layer (protobuf schema, note math, round-trip) so
-they can run on any machine that has the descriptor bundle.
+These cover the deterministic layer (protobuf schema, note math, round-trip). They
+need the descriptor bundle, which is recovered from an installed copy of X Studio
+(or supplied through ``XSTUDIO_DESCRIPTORS``); without one they skip instead of
+failing, so CI without the app stays green while still testing the pure layer in
+``tests/test_units.py``.
 """
 from __future__ import annotations
 
@@ -12,7 +15,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from xstudio_mcp import model, service  # noqa: E402
+from xstudio_mcp import model, schema, service  # noqa: E402
 
 FAILURES: list[str] = []
 
@@ -24,6 +27,13 @@ def check(condition: bool, label: str) -> None:
 
 
 def main() -> None:
+    try:
+        bundle = schema.ensure_bundle()
+    except Exception as exc:  # noqa: BLE001 - absence of the app is not a test failure
+        print(f"skipped: no project schema available ({type(exc).__name__}: {exc})")
+        print("         install X Studio, or set XSTUDIO_DESCRIPTORS to a bundle path")
+        return
+    print(f"schema: {bundle}")
     check(model.TICKS_PER_BEAT == 480, "TICKS_PER_BEAT is MIDI PPQ 480")
     check(model.name_to_midi("C4") == 60, "C4 -> 60")
     check(model.name_to_midi("F#5") == 78, "F#5 -> 78")

@@ -16,11 +16,12 @@ pip install -e ".[dev]"
 
 | 命令 | 需要程序 | 说明 |
 |---|---|---|
-| `python tests\test_offline.py` | 否 | 工程读写、拍号换算、叠音检查、往返一致性 |
+| `python tests\test_units.py` | 否 | 拍号换算、音名解析、音符解析（纯逻辑） |
 | `python tests\test_protocol.py` | 否 | 起真的 MCP 进程，验证工具清单与握手 |
+| `python tests\test_offline.py` | 是 | 工程读写、叠音、往返一致性 |
 | `python tests\test_e2e.py` | 是 | 成曲 → 打开 → 截图 → 导出 |
 
-改动了 `model.py` / `service.py` 请至少跑前两个。CI 只跑前两个。
+改动了 `model.py` / `service.py` 请至少跑前三个。CI 跑前两个，第三个在 CI 上会自动跳过（没有安装 X Studio）。
 
 ## 硬约束
 

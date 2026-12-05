@@ -1,24 +1,28 @@
-﻿# -*- coding: utf-8 -*-
-"""Protocol-level smoke test: spawn the MCP server over stdio and call tools.
+# -*- coding: utf-8 -*-
+"""Protocol-level smoke test: spawn the MCP server over stdio and list its tools.
 
-Results are written as UTF-8 to tests/protocol_report.txt so the Windows console
-codepage cannot corrupt Chinese text.
+This deliberately touches only tools that work without X Studio running, so it can
+run on CI. Results are written as UTF-8 to ``tests/protocol_report.txt`` because the
+Windows console codepage mangles Chinese text.
 """
 from __future__ import annotations
 
 import asyncio
 import io
+import os
 import sys
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
 PY = sys.executable
-SERVER = r"D:\aaa\xstudio-mcp\run_server.py"
-OUT = r"D:\aaa\xstudio-mcp\tests\protocol_report.txt"
+SERVER = os.path.join(ROOT, "run_server.py")
+OUT = os.path.join(HERE, "protocol_report.txt")
 
 
-async def main() -> None:
+async def main() -> int:
     log = io.StringIO()
     params = StdioServerParameters(command=PY, args=[SERVER])
     async with stdio_client(params) as (read, write):
@@ -31,12 +35,8 @@ async def main() -> None:
                 desc = (tool.description or "").split("\n")[0][:80]
                 print(f"  - {tool.name}: {desc}", file=log)
 
-            calls = [
-                ("xstudio_status", {}),
-                ("xstudio_list_singers", {}),
-                ("xstudio_project_info", {"path": r"D:\aaa\xstudio-mcp\out\demo.svip3"}),
-            ]
-            for name, args in calls:
+            # Both of these answer without the app or the descriptor bundle.
+            for name, args in (("xstudio_status", {}), ("xstudio_list_singers", {})):
                 result = await session.call_tool(name, args)
                 text = "".join(getattr(c, "text", "") for c in result.content)
                 if len(text) > 400:
@@ -46,7 +46,12 @@ async def main() -> None:
     with open(OUT, "w", encoding="utf-8") as fh:
         fh.write(log.getvalue())
     print("report written:", OUT)
+    ok = "tools: 15" in log.getvalue()
+    if not ok:
+        print("unexpected tool count; see the report")
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    raise SystemExit(asyncio.run(main()))

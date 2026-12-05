@@ -8,9 +8,10 @@ on:
 
 jobs:
   test:
-    # The MCP itself is Windows-only (pywinauto/UIA), so CI runs on Windows.
-    # These tests never launch X Studio: they cover the project-file layer and
-    # the MCP handshake, which is where the deterministic logic lives.
+    # The MCP is Windows-only (pywinauto / UI Automation), so CI runs on Windows.
+    # No job installs X Studio: the suites are layered so that the parts which do
+    # not need the app still run here. The project-file suite skips itself when no
+    # descriptor bundle can be recovered.
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -31,13 +32,16 @@ jobs:
           pip install -e .
 
       - name: Import smoke test
-        run: python -c "import xstudio_mcp, xstudio_mcp.model, xstudio_mcp.server; print('ok', xstudio_mcp.__version__)"
+        run: python -c "import xstudio_mcp, xstudio_mcp.model, xstudio_mcp.schema, xstudio_mcp.server; print('ok', xstudio_mcp.__version__)"
 
-      - name: Offline tests (project file layer)
-        run: python tests/test_offline.py
+      - name: Unit tests (pure logic, no app)
+        run: python tests/test_units.py
 
-      - name: MCP protocol tests
+      - name: MCP protocol handshake
         run: python tests/test_protocol.py
 
-      - name: Report the embedded schema extractor works
+      - name: Project-file tests (self-skips without X Studio)
+        run: python tests/test_offline.py
+
+      - name: Descriptor extractor CLI
         run: python tools/extract_descriptors.py --help
