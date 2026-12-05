@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Reverse-engineering scratch space (screenshots, probes, demo renders).
+# The findings that matter are written up in docs/architecture.md.
+probe/
+out/
+
+# Generated at runtime from the user's own installation -- never committed.
+xstudio_mcp/proto/descriptors.bin
+*.descriptors.bin
+
+# The server's scratch project for forcing a reload.
+xstudio_mcp/data/_scratch.svip3
+
+# Editor / OS noise
+.vscode/
+.idea/
+desktop.ini
+Thumbs.db
+.DS_Store
+
+# Test and coverage output
+.pytest_cache/
+.coverage
+htmlcov/
+tests/*_report.txt

@@ -1,0 +1,6 @@
+# X Studio MCP runtime dependencies
+mcp>=2.0
+pywinauto>=0.6.9
+comtypes>=1.4
+protobuf>=5.0
+Pillow>=10.0

@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    # The MCP itself is Windows-only (pywinauto/UIA), so CI runs on Windows.
+    # These tests never launch X Studio: they cover the project-file layer and
+    # the MCP handshake, which is where the deterministic logic lives.
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Import smoke test
+        run: python -c "import xstudio_mcp, xstudio_mcp.model, xstudio_mcp.server; print('ok', xstudio_mcp.__version__)"
+
+      - name: Offline tests (project file layer)
+        run: python tests/test_offline.py
+
+      - name: MCP protocol tests
+        run: python tests/test_protocol.py
+
+      - name: Report the embedded schema extractor works
+        run: python tools/extract_descriptors.py --help
