@@ -20,14 +20,19 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import tempfile
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, Iterable
 
 from pywinauto.controls.uiawrapper import UIAWrapper
 from pywinauto.uia_element_info import UIAElementInfo
 
-from . import model
+from . import curves, model
+from .audio_track import append_audio
+from .midi_import import read_midi
 from .ui import ID, XStudio, XStudioError, _win32_windows, capture_window
 
 APP_EXE = r"D:\aaa\NetEase Cloud Music XStudio\NetEase Cloud Music XStudio.exe"
@@ -289,6 +294,143 @@ def create_project(path: str, tracks: list[dict[str, Any]], bpm: float = 120.0,
     )
     model.save_project(spec, path)
     return read_project(path)
+
+
+def _file_revision(path: str) -> tuple[int, int, int, int] | None:
+    try:
+        stat = os.stat(path)
+    except FileNotFoundError:
+        return None
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+def _save_verified(project: Any, path: str, revision: tuple[int, int, int, int] | None,
+                   operation: str = "edit") -> dict[str, Any]:
+    project.project_file_path = path.replace("\\", "/")
+
+    # Verify a complete sibling file before committing the edit, even on Windows.
+    folder = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    fd, temp_path = tempfile.mkstemp(dir=folder, suffix=".svip3")
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(project.SerializeToString())
+        info = read_project(temp_path, include_notes=False)
+        info["path"] = path
+        if _file_revision(path) != revision:
+            raise ValueError(f"target project changed during {operation}; retry with the latest saved file")
+        os.replace(temp_path, path)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+    return info
+
+
+@contextmanager
+def _edit_project(path: str) -> Iterator[Any]:
+    path = os.path.abspath(os.path.expanduser(path))
+    if not path.lower().endswith(".svip3"):
+        raise ValueError("path must point to an existing .svip3 project")
+    with _lock:
+        revision = _file_revision(path)
+        if revision is None:
+            raise FileNotFoundError(path)
+        project = model.load_model(path)
+        if not (project.version or project.track_list or project.tempo_list or project.beat_list):
+            raise ValueError("target is not a recognizable X Studio project")
+        yield project
+        _save_verified(project, path, revision)
+
+
+@contextmanager
+def _edit_pattern(path: str, track_index: int, pattern_index: int) -> Iterator[tuple[Any, Any]]:
+    with _edit_project(path) as project:
+        if not 0 <= track_index < len(project.track_list):
+            raise ValueError(f"track_index {track_index} out of range")
+        item = project.track_list[track_index]
+        track = model._any_to_track(item)
+        if track is None or track.DESCRIPTOR.full_name != "xstudio.proto.SingingTrack":
+            raise ValueError(f"track {track_index} is not a singing track")
+        if not 0 <= pattern_index < len(track.pattern_list):
+            raise ValueError(f"pattern_index {pattern_index} out of range")
+        yield project, track.pattern_list[pattern_index]
+        item.value = track.SerializeToString()
+
+
+def set_pitch_curve(path: str, start_beat: float | None = None, end_beat: float | None = None,
+                    points: curves.Points | None = None, mode: curves.PitchMode = "offset_cents",
+                    interpolation: curves.Interpolation = "cosine", vibrato_depth_cents: float = 0,
+                    vibrato_rate_hz: float = 5, clear: bool = False, track_index: int = 0,
+                    pattern_index: int = 0) -> dict[str, Any]:
+    with _edit_pattern(path, track_index, pattern_index) as (project, pattern):
+        result = curves.edit_pitch(
+            pattern, [(t.pos, t.tempo) for t in project.tempo_list], start_beat, end_beat,
+            points, mode, interpolation, vibrato_depth_cents, vibrato_rate_hz, clear,
+        )
+    return _ok(track_index=track_index, pattern_index=pattern_index, **result)
+
+
+def set_vocal_params(path: str, params: dict[str, curves.Points], start_beat: float | None = None,
+                     end_beat: float | None = None, interpolation: curves.Interpolation = "cosine",
+                     track_index: int = 0, pattern_index: int = 0) -> dict[str, Any]:
+    with _edit_pattern(path, track_index, pattern_index) as (_, pattern):
+        result = curves.edit_vocals(pattern, params, start_beat, end_beat, interpolation)
+    return _ok(track_index=track_index, pattern_index=pattern_index, **result)
+
+
+def add_audio_track(path: str, wav_path: str, start_beat: float = 0.0,
+                    name: str = "", volume_db: float = 0.0) -> dict[str, Any]:
+    with _edit_project(path) as project:
+        result = append_audio(project, wav_path, start_beat, name, volume_db)
+    return _ok(**result)
+
+
+def import_midi(midi_path: str, project_path: str, track_index: int | None = None,
+                singer: str | None = None, lyrics: str | list[str] | None = None,
+                sync_tempo: bool = True) -> dict[str, Any]:
+    """Create a project or append one monophonic singing track without driving the UI."""
+    source = os.path.abspath(os.path.expanduser(midi_path))
+    path = os.path.abspath(os.path.expanduser(project_path))
+    if not path.lower().endswith(".svip3") or _norm(source) == _norm(path):
+        raise ValueError("project_path must be a separate .svip3 file")
+    melody = read_midi(source, track_index=track_index, lyrics=lyrics, sync_tempo=sync_tempo)
+    track = build_track("", singer, melody.notes)
+    num, den = melody.meters.get(0, (4, 4))
+    new = model.build_message(model.ProjectSpec(
+        beats_numerator=num, beats_denominator=den, bars=1, tracks=[track],
+    ))
+
+    with _lock:
+        revision = _file_revision(path)
+        created = revision is None
+        if created:
+            project = new
+        else:
+            project = model.load_model(path)
+            if not (project.version or project.track_list or project.tempo_list or project.beat_list):
+                raise ValueError("target is not a recognizable X Studio project")
+            project.track_list.append(new.track_list[0])
+
+        # Replace only maps explicitly present in the MIDI. Keep the original Any payloads intact.
+        if melody.tempos:
+            del project.tempo_list[:]
+            for tick, tempo in melody.tempos.items():
+                project.tempo_list.add(pos=tick, tempo=tempo)
+        if melody.meters:
+            del project.beat_list[:]
+            for bar, (numerator, denominator) in melody.meters.items():
+                size = project.beat_list.add(pos=bar).beat_size
+                size.numerator = numerator
+                size.denominator = denominator
+        project.duration = max(project.duration, melody.duration, model.TICKS_PER_BEAT)
+        info = _save_verified(project, path, revision, "import")
+
+    return _ok(
+        project_path=path, created=created, project=info, singer=track.name,
+        track_index=melody.track_index, project_track_index=len(project.track_list) - 1,
+        note_count=len(melody.notes), source_ppq=melody.ppq, trimmed_notes=melody.trimmed,
+        dropped_notes=melody.dropped, tempo_synced=bool(melody.tempos), meter_synced=bool(melody.meters),
+    )
 
 
 def read_project(path: str | None = None, include_notes: bool = True) -> dict[str, Any]:

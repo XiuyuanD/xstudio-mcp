@@ -57,16 +57,30 @@ TICKS_PER_BEAT = 480
 TICKS_PER_BAR = TICKS_PER_BEAT * 4
 
 
-def beats_per_bar(numerator: int = 4, denominator: int = 4) -> int:
+def beats_per_bar(numerator: int = 4, denominator: int = 4) -> float:
     """Quarter-note beats in one bar of this meter (4/4 -> 4, 2/4 -> 2, 6/8 -> 3)."""
     numerator = int(numerator) or 4
     denominator = int(denominator) or 4
-    return max(1, int(round(numerator * 4 / denominator)))
+    return numerator * 4 / denominator if numerator > 0 and denominator > 0 else 4
 
 
 def ticks_per_bar(numerator: int = 4, denominator: int = 4) -> int:
     """Length of one bar in ticks for this meter."""
-    return TICKS_PER_BEAT * beats_per_bar(numerator, denominator)
+    return max(1, round(TICKS_PER_BEAT * beats_per_bar(numerator, denominator)))
+
+
+def _duration_bars(model) -> float:
+    """SongBeat.pos indexes measures, while AppModel.duration counts ticks."""
+    remaining = model.duration
+    bar, per_bar = 0, TICKS_PER_BAR
+    for beat in sorted(model.beat_list, key=lambda item: item.pos):
+        span = (beat.pos - bar) * per_bar
+        if span > remaining:
+            break
+        remaining -= span
+        bar = beat.pos
+        per_bar = ticks_per_bar(beat.beat_size.numerator, beat.beat_size.denominator)
+    return bar + remaining / per_bar
 
 TRACK_TYPE_SINGING = 2
 PATTERN_TYPE_SINGING = 2
@@ -385,7 +399,7 @@ def read_project(path: str, include_notes: bool = True) -> dict[str, Any]:
             entry["is_rap"] = track.is_rap_track
             for p_idx, pattern in enumerate(track.pattern_list):
                 notes = []
-                for note in pattern.note_List:
+                for note in pattern.note_List if include_notes else ():
                     row = {
                         "start_beat": round(note.start_pos / TICKS_PER_BEAT, 4),
                         "beats": round(note.width_pos / TICKS_PER_BEAT, 4),
@@ -403,16 +417,27 @@ def read_project(path: str, include_notes: bool = True) -> dict[str, Any]:
                     "start_beat": round(pattern.real_pos / TICKS_PER_BEAT, 4),
                     "beats": round(pattern.real_dur / TICKS_PER_BEAT, 4),
                     "note_count": len(pattern.note_List),
+                    "curve_points": {field.name: len(nodes) for field, nodes in pattern.ListFields()
+                                     if field.name.endswith("_line")},
                 }
                 if include_notes:
                     pattern_entry["notes"] = notes
                 entry["patterns"].append(pattern_entry)
+        elif kind == "AudioTrack":
+            for p_idx, pattern in enumerate(track.pattern_list):
+                entry["patterns"].append({
+                    "index": p_idx,
+                    "name": pattern.name,
+                    "audio_file_path": pattern.audio_file_path,
+                    "start_beat": (pattern.real_pos + pattern.play_pos) / TICKS_PER_BEAT,
+                    "beats": pattern.play_dur / TICKS_PER_BEAT,
+                    "is_mute": pattern.is_mute,
+                })
         tracks.append(entry)
 
     tempos = [round(t.tempo / 100.0, 3) for t in model.tempo_list] or [120.0]
     meters = [(b.beat_size.numerator, b.beat_size.denominator) for b in model.beat_list] or [(4, 4)]
     numerator, denominator = meters[0]
-    per_bar = ticks_per_bar(numerator, denominator)
     return {
         "path": path,
         "version": model.version,
@@ -420,7 +445,7 @@ def read_project(path: str, include_notes: bool = True) -> dict[str, Any]:
         "time_signature": f"{numerator}/{denominator}",
         "beats_per_bar": beats_per_bar(numerator, denominator),
         "tone": model.current_tone or (model.tone_list[0].tone if model.tone_list else "-"),
-        "bars": round(model.duration / per_bar, 2),
+        "bars": round(_duration_bars(model), 2),
         "duration_ticks": model.duration,
         "duration_beats": round(model.duration / TICKS_PER_BEAT, 3),
         "track_count": len(tracks),

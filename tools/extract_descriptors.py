@@ -2,9 +2,8 @@
 # -*- coding: utf-8 -*-
 """Regenerate (or dump) the protobuf descriptors that X Studio embeds.
 
-The MCP server does this automatically on first use; the CLI is for debugging and
-for shipping a pre-built bundle to a user who cannot run the extraction (for
-example when the app lives on another machine).
+The MCP server does this automatically on first use. Use this CLI for local
+debugging only. Keep recovered descriptors and dumps out of version control.
 
 Examples
 --------
