@@ -14,11 +14,12 @@ data; the running app is used only for synthesis, playback and export.
 from __future__ import annotations
 
 import os
-from typing import Any, Iterable
+from dataclasses import asdict, dataclass
+from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 
-from . import model, service
+from . import curves, model, service
 from .ui import XStudioError
 
 server = MCPServer(
@@ -136,6 +137,25 @@ def xstudio_compose(
     return _wrap(run)
 
 
+@server.tool(description=(
+    "Import a local .mid file into a new or existing .svip3 as one new singing track, without opening "
+    "the app. Requires the local X Studio schema. track_index is zero-based (default: first track with "
+    "notes). Trim overlaps; the last simultaneous note wins. Pass lyrics as characters or a list of "
+    "syllables/words; missing lyrics use 啦. sync_tempo replaces project tempo and meter maps when "
+    "present in MIDI. Set it to false to keep project timing. Save any UI edits before importing."
+))
+def xstudio_import_midi(
+    midi_path: str,
+    project_path: str,
+    track_index: int | None = None,
+    singer: str | None = None,
+    lyrics: str | list[str] | None = None,
+    sync_tempo: bool = True,
+) -> dict[str, Any]:
+    return _wrap(service.import_midi, midi_path, project_path, track_index=track_index,
+                 singer=singer, lyrics=lyrics, sync_tempo=sync_tempo)
+
+
 @server.tool(description="Open a .svip3 project in the app. Reopening the active project "
                          "forces a reload so on-disk edits become visible.")
 def xstudio_open_project(path: str, force_reload: bool = True,
@@ -182,6 +202,74 @@ def xstudio_set_notes(
         return {"ok": True, "project": info}
 
     return _wrap(run)
+
+
+@dataclass(frozen=True)
+class CurvePoint:
+    beat: float
+    value: float
+
+
+@server.tool(description=(
+    "Edit SingingPattern.edited_pitch_line offline. Positions are absolute project beats, "
+    "start inclusive, end exclusive (default: whole pattern). Supply sorted {beat, value} points "
+    "as offset_cents relative to each note, or mode=midi for absolute pitch slides. Optional "
+    "vibrato_depth_cents adds a sine wave at vibrato_rate_hz. Gaps stay silent. Set clear=true "
+    "without points to return the interval or entire pattern to automatic pitch. Reopen after editing."
+))
+def xstudio_set_pitch_curve(
+    path: str,
+    start_beat: float | None = None,
+    end_beat: float | None = None,
+    points: list[CurvePoint] | None = None,
+    mode: curves.PitchMode = "offset_cents",
+    interpolation: curves.Interpolation = "cosine",
+    vibrato_depth_cents: float = 0,
+    vibrato_rate_hz: float = 5,
+    clear: bool = False,
+    track_index: int = 0,
+    pattern_index: int = 0,
+) -> dict[str, Any]:
+    return _wrap(
+        service.set_pitch_curve, path, start_beat, end_beat, [asdict(p) for p in points or []],
+        mode, interpolation, vibrato_depth_cents, vibrato_rate_hz, clear, track_index, pattern_index,
+    )
+
+
+@server.tool(description=(
+    "Edit raw SingingPattern parameter lines offline. params maps edited_volume_line, edited_power_line, "
+    "edited_ap_coef_line, edited_spec_trans_coef_line or edited_energy_value_line to sorted {beat, value} "
+    "points. Values are raw floats, not UI percentages. Empty lists clear the named lines. Absolute "
+    "project beats, end exclusive; omit bounds for the entire pattern. Reopen after editing."
+))
+def xstudio_set_vocal_params(
+    path: str,
+    params: dict[curves.VocalField, list[CurvePoint]],
+    start_beat: float | None = None,
+    end_beat: float | None = None,
+    interpolation: curves.Interpolation = "cosine",
+    track_index: int = 0,
+    pattern_index: int = 0,
+) -> dict[str, Any]:
+    return _wrap(
+        service.set_vocal_params, path, {k: [asdict(p) for p in line] for k, line in params.items()},
+        start_beat, end_beat, interpolation, track_index, pattern_index,
+    )
+
+
+@server.tool(description=(
+    "Append an AudioTrack referencing a local PCM or IEEE float WAV in an existing .svip3 offline. "
+    "start_beat is the absolute project position. Duration follows the project's tempo map. "
+    "Keep the WAV at the returned path and reopen the project to listen."
+))
+def xstudio_add_audio_track(
+    path: str,
+    wav_path: str,
+    start_beat: float = 0,
+    name: str = "",
+    volume_db: float = 0,
+) -> dict[str, Any]:
+    return _wrap(service.add_audio_track, path, wav_path, start_beat, name, volume_db)
 
 
 @server.tool(description="Append an empty singing track with the given singer.")

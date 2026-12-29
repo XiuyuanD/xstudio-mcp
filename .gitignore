@@ -6,6 +6,9 @@ build/
 dist/
 .venv/
 venv/
+.env
+.env.*
+!.env.example
 
 # Reverse-engineering scratch space (screenshots, probes, demo renders).
 # The findings that matter are written up in docs/architecture.md.
@@ -13,11 +16,13 @@ probe/
 out/
 
 # Generated at runtime from the user's own installation -- never committed.
-xstudio_mcp/proto/descriptors.bin
+descriptors.bin
 *.descriptors.bin
+docs/svip3_schema_dump.md
 
-# The server's scratch project for forcing a reload.
-xstudio_mcp/data/_scratch.svip3
+# Local projects can contain absolute paths to audio, even outside out/.
+*.svip3
+*.wav
 
 # Editor / OS noise
 .vscode/

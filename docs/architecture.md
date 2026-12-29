@@ -92,9 +92,25 @@ create_main_window.xstudio__SaveTipsDialog.widget_2.widget_4.not_save_bt
 
 ---
 
-## 5. 没有做的事
+## 5. MIDI 导入及功能边界
 
-- 不做音频轨、人声分离、MIDI 转换（菜单里有，但没有可靠的无 UIA 路径）。
+`midi_import.read_midi()` 读取各轨的 delta ticks，独立累计为绝对时间。每个起止点按源 PPQ 换算到 480 PPQ。以通道和音高配对，零力度起音按收音处理。同一位置仅保留最后触发的音，再把前音截到下一音起点，最后分配歌词。
+
+类型 0 和 1 使用全局速度与拍号事件，类型 2 只读选中轨的时序。速度位置写入 `SongTempo.pos`（tick），拍号位置写入 `SongBeat.pos`（小节索引）。小节中途的拍号变更无法精确表示，同步时拒绝写入。
+
+`service.import_midi()` 复用 `model.build_message()` 构造演唱轨，追加时仅向原始 `track_list` 添加新的 `Any`，保留旧轨的参数曲线等数据。写入同目录临时文件并读回，确认目标未发生可检测的变更后再替换。导入工具不启动应用。
+
+### 演唱曲线和 WAV 轨
+
+三个离线工具走 `service._edit_project()` 和 `_save_verified()`。所有编辑先在内存完成，使用与 MIDI 导入相同的同目录临时文件、读回和版本检查。曲线工具只重新序列化所选轨的 `Any.value`，保持音符、其他片段、合并曲线和其他轨的内容。
+
+`curves.py` 以每四分音符 480 tick 换算工程绝对拍。音符的起点需加 `real_pos`，曲线点直接使用工程位置。写入区间左闭右开，每 tick 采样一次。颤音逐 tick 按当前速度积分相位，跨速度事件时相位连续。音高存储为连续 MIDI 音高加 0.5，休止处停止写入。编码与 [LibreSVIP 的音高换算](https://github.com/SoulMelody/LibreSVIP/blob/master/libresvip/plugins/svip3/svip3_generator.py#L237-L274) 一致。
+
+本机 12 份自带模板中有 8 份能通过当前描述符解析。9 个非零起点的演唱片段内，674,111 个非负位置且非断点的音高采样全部落在工程坐标区间，按片段局部坐标则只有 672,313 个。音高、Volume、Power、Energy 均观察到末端 `-1` 标记。对于 AP 和 SpecTrans，仅按要求写原始点，未假设相同的断点或数值单位。模板观测不代表所有 X Studio 版本。
+
+`audio_track.py` 只读取 RIFF 块头和格式信息，使用 `data` 字节数与每秒字节数换算时长。由目标起点分段累积工程速度，写入 `AudioPattern.real_pos`、`real_dur`、`play_dur`，不裁剪源文件。增益按 [LibreSVIP 轨道写入约定](https://github.com/SoulMelody/LibreSVIP/blob/master/libresvip/plugins/svip3/svip3_generator.py#L107-L150) 使用 dB。端到端测试在演唱结束后加入 937 Hz 短测试音，便于核对混音。
+
+- 不做音频裁切、人声分离或从 X Studio 导出 MIDI。
 - 不做卷帘滚动 / 缩放：程序的滚动条没有稳定的 `AutomationId`，强行用坐标点击不可靠。长谱的核对方式是读数值，不是看截图。
 - 不做 OCR：截图工具只把画面交给调用方，服务端不识别。**这条是有意的**——识别由调用方的模型负责，服务端保持确定性。
 
